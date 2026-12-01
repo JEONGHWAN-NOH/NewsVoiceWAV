@@ -27,7 +27,13 @@ public class LiteBroadcastTest extends Instrumentation {
                 check(hasText(root,"저장하고 다음: 사진 등록 →"),"Script next step");
                 clickContaining(root,"← 이전");
                 check(hasText(root,"저장하고 다음: 대본 등록 →"),"Previous step");
-                clickContaining(root,"NewsVoice v7.4  ·  메인");
+                clickContaining(root,"⌂ 메인 메뉴");
+                for(String label:new String[]{"01  음성 설정","02  대본 등록","03  사진 등록","04  오프닝 음악","05  영상 제작","06  방송 배포"}){
+                    clickContaining(root,label);
+                    activity.onBackPressed();
+                    check(!activity.isFinishing(),"Back must not exit wizard");
+                    check(findVisible(root,"이어서 작업하기")!=null,"Back returns to main: "+label);
+                }
                 check(hasText(root,"기본 표지 변경 · 갤러리"),"Cover change button");
                 check(hasText(root,"기본 표지로 복원"),"Cover reset button");
                 check(hasText(root,"HD 영상 Google Drive에 저장"),"Drive save retained");

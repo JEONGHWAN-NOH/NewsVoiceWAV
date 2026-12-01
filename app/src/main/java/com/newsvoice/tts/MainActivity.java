@@ -69,6 +69,13 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
     private CheckBox videoCheck;
     private static final int BATCH_PICKER=5460;
     private TextView homeStatus;
+    private Runnable returnToMain;
+    private boolean inWizard;
+    @Override public void onBackPressed(){
+        if(inWizard&&returnToMain!=null){returnToMain.run();return;}
+        new android.app.AlertDialog.Builder(this).setMessage("앱을 종료하시겠습니까?")
+            .setNegativeButton("취소",null).setPositiveButton("종료",(d,w)->finish()).show();
+    }
     private static final int PHOTO_PICKER=5440;
     private final ImageView[] thumbnails=new ImageView[11];
     private TextView photoStatus;
@@ -405,22 +412,32 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         body.addView(voicePreview,body.indexOfChild(scriptHeader),lp(-1,52,10));
         voicePreview.setOnClickListener(v->speakNow("안녕하십니까. 오늘의 종합뉴스를 전해드립니다.",true));
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        Button home=btn("NewsVoice v7.4  ·  메인",DARK,Color.WHITE);root.addView(home,lp(-1,48,0));
+        if(android.os.Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((view,insets)->{
+            if(android.os.Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()|android.view.WindowInsets.Type.displayCutout()|android.view.WindowInsets.Type.ime());
+                view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+            }
+            return insets;
+        });
+        Button home=btn("⌂ 메인 화면으로",DARK,Color.WHITE);root.addView(home,lp(-1,48,0));
         TextView stepTitle=text("",22,true);root.addView(stepTitle,lp(-1,-2,8));
         android.widget.ProgressBar stepProgress=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);stepProgress.setMax(6);root.addView(stepProgress,lp(-1,12,4));
         ScrollView menuScroll=new ScrollView(this);LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(this,16),dp(this,12),dp(this,16),dp(this,16));menuScroll.addView(menu);
-        menu.addView(text("NewsVoice v7.4 Manual Lite",22,true));
+        menu.addView(text("NewsVoice v7.5 Manual Lite",22,true));
         menu.addView(text("뉴스 제작 순서",18,true),lp(-1,-2,6));
         homeStatus=text("대본과 사진을 직접 등록하세요.",14,false);root.addView(homeStatus,lp(-1,-2,8));
         String[] labels={"음성 설정","대본 등록","사진 등록","오프닝 음악","영상 제작","방송 배포"};
         String[] descriptions={"아나운서 음성·속도","TXT 파일 선택·수정","표지 및 뉴스 사진 8장","음악 선택·교체","영상 품질 선택·제작","카카오톡·공유"};
         View[] targets={voiceHeader,scriptHeader,photoHeader,musicHeader,productionHeader,distributionHeader};
-        LinearLayout nav=new LinearLayout(this);nav.setPadding(dp(this,8),dp(this,6),dp(this,8),dp(this,8));
-        Button previous=btn("← 이전",0xffe3eff2,DARK);nav.addView(previous,new LinearLayout.LayoutParams(0,dp(this,60),1));
-        Button next=btn("",DARK,Color.WHITE);next.setTextSize(16);nav.addView(next,new LinearLayout.LayoutParams(0,dp(this,60),3));
+        LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.VERTICAL);nav.setPadding(dp(this,8),dp(this,6),dp(this,8),dp(this,8));
+        LinearLayout navRow=new LinearLayout(this);nav.addView(navRow,lp(-1,-2,0));
+        Button previous=btn("← 이전",0xffe3eff2,DARK);navRow.addView(previous,new LinearLayout.LayoutParams(0,dp(this,60),1));
+        Button next=btn("",DARK,Color.WHITE);next.setTextSize(16);navRow.addView(next,new LinearLayout.LayoutParams(0,dp(this,60),3));
+        Button bottomHome=btn("⌂ 메인 메뉴",0xffe3eff2,DARK);nav.addView(bottomHome,lp(-1,48,4));
         int[] current={-1};
         java.util.function.IntConsumer showStep=index->{
-            current[0]=index;AppPrefs.get(this).edit().putInt("wizard_step",index).apply();
+            current[0]=index;inWizard=true;AppPrefs.get(this).edit().putInt("wizard_step",index).apply();
             int start=body.indexOfChild(targets[index]),end=index+1<targets.length?body.indexOfChild(targets[index+1]):body.getChildCount();
             for(int k=0;k<body.getChildCount();k++){View child=body.getChildAt(k);child.setVisibility(k>=start&&k<end&&(child!=undo||undo.getTag()!=null)?View.VISIBLE:View.GONE);}
             menuScroll.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);sc.setVisibility(View.VISIBLE);nav.setVisibility(View.VISIBLE);stepTitle.setVisibility(View.VISIBLE);stepProgress.setVisibility(View.VISIBLE);
@@ -433,16 +450,20 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         for(int i=0;i<labels.length;i++){final int index=i;Button row=btn("",0xffe7f1f6,DARK);row.setTextSize(18);row.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);row.setPadding(dp(this,18),0,dp(this,12),0);rows[i]=row;menu.addView(row,lp(-1,72,8));row.setOnClickListener(v->showStep.accept(index));}
         Button resume=btn("이어서 작업하기",DARK,Color.WHITE);menu.addView(resume,lp(-1,55,12));resume.setOnClickListener(v->showStep.accept(Math.max(0,Math.min(5,AppPrefs.get(this).getInt("wizard_step",0)))));
         Runnable showHome=()->{current[0]=-1;sc.setVisibility(View.GONE);home.setVisibility(View.GONE);nav.setVisibility(View.GONE);stepTitle.setVisibility(View.GONE);stepProgress.setVisibility(View.GONE);menuScroll.setVisibility(View.VISIBLE);int done=AppPrefs.get(this).getInt("wizard_done",0);for(int i=0;i<6;i++){boolean complete=(done&(1<<i))!=0;if(i==1)complete=!editor.getText().toString().trim().isEmpty();if(i==2)complete=NewsImagePack.count(this)==8;rows[i].setText(String.format(Locale.KOREA,"%02d  %s  %s\n%s",i+1,labels[i],complete?"✓":"›",descriptions[i]));}};
-        home.setOnClickListener(v->showHome.run());previous.setOnClickListener(v->showStep.accept(current[0]-1));
+        returnToMain=()->{if(current[0]==0&&ready)persistVoiceSettings();
+            if(getCurrentFocus()!=null){((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(getCurrentFocus().getWindowToken(),0);getCurrentFocus().clearFocus();}
+            inWizard=false;showHome.run();};
+        home.setOnClickListener(v->returnToMain.run());bottomHome.setOnClickListener(v->returnToMain.run());previous.setOnClickListener(v->showStep.accept(current[0]-1));
         next.setOnClickListener(v->{int index=current[0];if(index<0)return;
             if(index==0&&ready)persistVoiceSettings();
             if(index==1&&editor.getText().toString().trim().isEmpty()){updateStatus("대본을 등록하세요.");return;}
             if(index==4){SharedPreferences p=AppPrefs.get(this);if(p.getBoolean("render_active",false)||p.getInt("render_percent",0)!=100||p.getString("last_mp4_uri","").isEmpty()){updateStatus("MP4 영상 제작을 완료한 뒤 이동하세요.");return;}}
             AppPrefs.get(this).edit().putInt("wizard_done",AppPrefs.get(this).getInt("wizard_done",0)|(1<<index)).apply();
-            if(index==5)showHome.run();else showStep.accept(index+1);
+            if(index==5)returnToMain.run();else showStep.accept(index+1);
         });
         root.addView(menuScroll,new LinearLayout.LayoutParams(-1,0,1));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));root.addView(nav,lp(-1,-2,0));
-        setContentView(root);showHome.run();
+        setContentView(root);root.requestApplyInsets();showHome.run();
+        if(android.os.Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::onBackPressed);
         jobListener=(prefs,key)->{
             if("status".equals(key)||"render_percent".equals(key)||"render_eta_ms".equals(key)||"render_stage".equals(key)||"render_active".equals(key))
                 main.post(this::refreshRenderProgress);
