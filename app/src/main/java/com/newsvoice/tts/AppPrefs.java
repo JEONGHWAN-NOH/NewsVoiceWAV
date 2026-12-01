@@ -23,6 +23,14 @@ public final class AppPrefs {
     }
     static boolean pageMode(Context c){return get(c).getBoolean("page_mode",true);}
     static boolean keepWav(Context c){return get(c).getBoolean("keep_wav",false);}
+    static NewsVideoComposer.Quality videoQuality(Context c){
+        String value=get(c).getString("manual_quality","ULTRA");
+        if("FULL".equals(value))return NewsVideoComposer.Quality.FULL;
+        if("KAKAO".equals(value))return NewsVideoComposer.Quality.KAKAO;
+        return NewsVideoComposer.Quality.ULTRA;
+    }
+    static void setVideoQuality(Context c,NewsVideoComposer.Quality quality){get(c).edit().putString("manual_quality",quality.name()).apply();}
+    static void disableAuto(Context c){get(c).edit().remove("server").remove("token").putBoolean("auto",false).apply();}
     public static String voiceName(Context c) {return get(c).getString("voice", "");}
     public static float speed(Context c) {return get(c).getFloat("speed", 1.25f);}
     public static float pitch(Context c) {return get(c).getFloat("pitch", 1.00f);}

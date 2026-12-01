@@ -18,20 +18,11 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
-import android.text.InputType;
 import androidx.work.WorkManager;
-import androidx.work.Constraints;
-import androidx.work.NetworkType;
-import androidx.work.OneTimeWorkRequest;
-import androidx.work.PeriodicWorkRequest;
-import androidx.work.Data;
-import androidx.work.ExistingWorkPolicy;
-import androidx.work.ExistingPeriodicWorkPolicy;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -74,8 +65,9 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
     private static final float[] PRESET_PITCHES = {1.00f, 0.95f, 1.05f, 1.05f};
     private String currentEngine = "";
     private int selectedPreset = 0;
-    private EditText serverEdit, tokenEdit;
-    private CheckBox automaticCheck, videoCheck;
+    private CheckBox videoCheck;
+    private static final int BATCH_PICKER=5460;
+    private TextView homeStatus;
     private static final int PHOTO_PICKER=5440;
     private final ImageView[] thumbnails=new ImageView[11];
     private TextView photoStatus;
@@ -175,10 +167,13 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
             etaText.setText("제작 진행률 "+percent+"%    |    "+remaining);
         }
     }
-    private void updateStatus(String message) { main.post(() -> { if(status != null) status.setText(message); }); }
+    private void updateStatus(String message) { main.post(() -> { if(status != null) status.setText(message); if(homeStatus!=null)homeStatus.setText(message); }); }
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        AppPrefs.disableAuto(this);
+        WorkManager.getInstance(this).cancelUniqueWork(NewsVoiceWorker.UNIQUE_SYNC);
+        WorkManager.getInstance(this).cancelUniqueWork("newsvoice_now");
         getWindow().setStatusBarColor(0xfff7fbff);getWindow().setNavigationBarColor(0xfff7fbff);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ScrollView sc = new ScrollView(this);sc.setFillViewport(true);sc.setBackgroundColor(0xfff7fbff);
@@ -245,7 +240,6 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         editor.setHint("아나운서 대본 전체를 붙여 넣으세요. 첫 번째 소식입니다. 등 순서가 있으면 자동으로 뉴스를 분리합니다.");editor.setMinLines(8);editor.setBackgroundResource(R.drawable.bg_editor);
         editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         LinearLayout scriptActions=new LinearLayout(this);
-        Button voiceSettings=btn("음성 등록 · 설정",0xffe3eff2,DARK);body.addView(voiceSettings,lp(-1,52,8));voiceSettings.setOnClickListener(v->sc.smoothScrollTo(0,voiceHeader.getTop()));
         body.addView(scriptActions,lp(-1,52,8));
         Button importScript=btn("대본 불러오기",0xffe3eff2,DARK);
         Button clearScript=btn("대본 지우기",0xffffeeee,0xff90252b);
@@ -283,7 +277,7 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick,SCRIPT_PICKER);
         });
-        body.addView(text("기사별 AI 이미지 · 대본과 함께 등록",16,true),lp(-1,-2,14));
+        TextView photoHeader=text("기사별 AI 이미지 · 대본과 함께 등록",16,true);body.addView(photoHeader,lp(-1,-2,14));
         Button clearPack=btn("등록 이미지 제거",0xffe3eff2,DARK);body.addView(clearPack,lp(-1,48,5));
         clearPack.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setMessage("등록한 기사 이미지를 제거할까요? 대본은 유지됩니다.")
             .setNegativeButton("취소",null).setPositiveButton("제거",(d,w)->{packTasks.execute(()->{NewsImagePack.remove(this);runOnUiThread(this::schedulePhotos);});updateStatus("이미지 제거 완료");}).show());
@@ -299,6 +293,8 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         addPhotoSlot(body,NewsImagePack.CLOSING_SLOT,"마감 인사");
         body.addView(text("뉴스별 사진 등록·교체",16,true),lp(-1,-2,14));
         photoStatus=text("인식된 뉴스: 0건 · 사진 등록: 0/8장",14,true);body.addView(photoStatus,lp(-1,-2,6));
+        Button batch=btn("뉴스 사진 8장 일괄 등록",MINT,Color.WHITE);body.addView(batch,lp(-1,52,8));
+        batch.setOnClickListener(v->{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*");pick.addCategory(Intent.CATEGORY_OPENABLE);pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(pick,BATCH_PICKER);});
         body.addView(text("8개 사진은 대본과 독립적으로 등록됩니다. 대본 수정 후에도 삭제되지 않습니다. 제작 전에 뉴스 수와 등록 사진을 확인하세요.",13,false),lp(-1,-2,5));
         for(int i=1;i<=8;i++)addPhotoSlot(body,i,i+"번 뉴스");
         if(savedInstanceState!=null)editor.setText(savedInstanceState.getString("workingScript",""));
@@ -312,7 +308,7 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         reviewButton.setOnClickListener(v->reviewEditorScript());
         Button sample=btn("예시 뉴스 넣기",0xffe7f2f3,MINT);body.addView(sample,lp(-1,46,10));
         sample.setOnClickListener(v->editor.setText("경제 뉴스 1\n필리핀 정부는 오늘 산업 투자와 고용 관련 계획을 발표했습니다. 구체적인 집행 일정은 추가 발표를 통해 확인해야 합니다.\n===\n사회 뉴스 2\n교육부는 학교 지원 현황을 점검하고 있다고 밝혔습니다. 후속 일정은 공식 발표를 통해 확인하겠습니다."));
-        body.addView(text("03  활기찬 오프닝 음악 · MP4 자동 적용",17,true),lp(-1,-2,23));
+        TextView musicHeader=text("03  활기찬 오프닝 음악 · MP4 자동 적용",17,true);body.addView(musicHeader,lp(-1,-2,23));
         TextView openingHelp=text("새롭게 제작한 밝고 활기찬 6초 오프닝 음악이 기본 설치되며 MP4를 제작할 때마다 자동으로 재생됩니다. 직접 준비한 다른 오프닝 WAV가 있으면 아래 버튼으로 교체할 수 있습니다.",12,false);
         openingHelp.setTextColor(0xff61778e);body.addView(openingHelp,lp(-1,-2,7));
         String openingMessage;
@@ -360,21 +356,20 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         videoCheck.setTextColor(DARK);
         videoCheck.setChecked(AppPrefs.videoEnabled(this));
         body.addView(videoCheck,lp(-1,-2,12));
-        CheckBox liteVideo=new CheckBox(this);
-        liteVideo.setText("경량 MP4 · 720p (해제하면 고화질 1080p)");
-        liteVideo.setTextColor(DARK);
-        liteVideo.setChecked(AppPrefs.liteVideo(this));
-        liteVideo.setOnCheckedChangeListener((button,checked)->AppPrefs.setLiteVideo(this,checked));
-        body.addView(liteVideo,lp(-1,-2,4));liteVideo.setVisibility(View.GONE);
+        Button quality=btn("영상 품질 · 고급 설정",0xffe3eff2,DARK);body.addView(quality,lp(-1,52,8));
+        String[] qualityLabels={"카카오톡 경량형 · 720p / 15fps (기본)","표준 HD · 720p / 24fps","고급 고화질 · 1080p / 30fps"};
+        NewsVideoComposer.Quality[] qualities={NewsVideoComposer.Quality.ULTRA,NewsVideoComposer.Quality.KAKAO,NewsVideoComposer.Quality.FULL};
+        TextView qualityCurrent=text(qualityLabels[java.util.Arrays.asList(qualities).indexOf(AppPrefs.videoQuality(this))],14,true);body.addView(qualityCurrent,lp(-1,-2,5));
+        quality.setOnClickListener(v->new android.app.AlertDialog.Builder(this).setTitle("영상 품질 선택 · 고급 설정").setSingleChoiceItems(qualityLabels,java.util.Arrays.asList(qualities).indexOf(AppPrefs.videoQuality(this)),(dialog,which)->{AppPrefs.setVideoQuality(this,qualities[which]);qualityCurrent.setText(qualityLabels[which]);dialog.dismiss();}).setNegativeButton("취소",null).show());
         CheckBox pageMode=new CheckBox(this);pageMode.setText("본문 페이지 전환 (해제하면 부드러운 스크롤)");
         pageMode.setChecked(AppPrefs.pageMode(this));pageMode.setOnCheckedChangeListener((b,on)->AppPrefs.get(this).edit().putBoolean("page_mode",on).apply());
         body.addView(pageMode,lp(-1,-2,4));
         CheckBox keepWav=new CheckBox(this);keepWav.setText("MP4와 함께 WAV 원본도 저장");
         keepWav.setChecked(AppPrefs.keepWav(this));keepWav.setOnCheckedChangeListener((b,on)->AppPrefs.get(this).edit().putBoolean("keep_wav",on).apply());
         body.addView(keepWav,lp(-1,-2,4));
-        TextView formatHelp=text("선명한 HD MP4 720×1280 · 24fps · 5분 약 40MB\nFast Start 자동 적용",14,true);
+        TextView formatHelp=text("MP4 Fast Start 자동 적용 · 실제 용량은 영상 내용과 인코더에 따라 달라집니다.",14,true);
         formatHelp.setTextColor(0xff61778e);body.addView(formatHelp,lp(-1,-2,7));
-        Button save=btn(videoCheck.isChecked()?"HD 영상 제작":"WAV 음성 자동 생성 및 다운로드 저장",0xff0756dc,Color.WHITE);
+        Button save=btn(videoCheck.isChecked()?"영상 제작":"WAV 음성 자동 생성 및 다운로드 저장",0xff0756dc,Color.WHITE);
         body.addView(save,lp(-1,55,12));
         Button lastVideo=btn("최근 저장된 MP4 바로 열기",0xffe7f2f3,DARK);
         body.addView(lastVideo,lp(-1,50,9));
@@ -388,7 +383,7 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         shareVideo.setOnClickListener(v->shareLast());
         videoCheck.setOnCheckedChangeListener((button,isChecked)->{
             AppPrefs.get(this).edit().putBoolean("video",isChecked).apply();
-            save.setText(isChecked?"HD 영상 제작":"WAV 음성 자동 생성 및 다운로드 저장");
+            save.setText(isChecked?"영상 제작":"WAV 음성 자동 생성 및 다운로드 저장");
         });
         TextView foot=text("엔진·목소리·낭독 스타일을 저장하고 WAV 자동 생성에도 동일하게 적용합니다. 여성 음성 여부와 낭독 품질은 미리 듣기로 확인하세요. 긴 원고는 자동 분할·결합합니다.",12,false);
         foot.setTextColor(0xff61778e);body.addView(foot,lp(-1,-2,16));
@@ -396,12 +391,17 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         play.setOnClickListener(v->speakNow(NewsBroadcastSegments.playback(editor.getText().toString()),false));
         stop.setOnClickListener(v->{taskToken++;playbackSegments.clear();playbackIndex=-1;playbackToken=-1;if(tts!=null)tts.stop();updateStatus("낭독 정지됨");});
         save.setOnClickListener(v->queueManualSave());
-        buildAutomationControls(body);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout tabs=new LinearLayout(this);root.addView(tabs,lp(-1,52,0));
-        String[] labels={"자료 등록","영상 제작","방송 배포"};View[] targets={scriptHeader,productionHeader,distributionHeader};
-        for(int i=0;i<3;i++){final View target=targets[i];Button tab=btn(labels[i],DARK,Color.WHITE);tabs.addView(tab,new LinearLayout.LayoutParams(0,-1,1));tab.setOnClickListener(v->sc.smoothScrollTo(0,target.getTop()));}
-        root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);sc.post(()->sc.scrollTo(0,scriptHeader.getTop()));
+        Button home=btn("‹ 메인 메뉴",DARK,Color.WHITE);root.addView(home,lp(-1,46,0));
+        LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(this,16),dp(this,16),dp(this,16),dp(this,16));
+        menu.addView(text("NewsVoice v7.3 Manual Lite",22,true));
+        homeStatus=text("대본과 사진을 직접 등록하세요.",14,false);root.addView(homeStatus,lp(-1,-2,8));
+        String[] labels={"음성 설정","대본 등록","사진 등록","오프닝 음악","영상 제작","방송 배포"};
+        View[] targets={voiceHeader,scriptHeader,photoHeader,musicHeader,productionHeader,distributionHeader};
+        for(int i=0;i<labels.length;i+=2){LinearLayout row=new LinearLayout(this);menu.addView(row,lp(-1,82,10));for(int j=i;j<i+2;j++){final int index=j;Button tile=btn(labels[j],DARK,Color.WHITE);LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-1,1);cell.setMargins(dp(this,4),0,dp(this,4),0);row.addView(tile,cell);tile.setOnClickListener(v->{int start=body.indexOfChild(targets[index]),end=index+1<targets.length?body.indexOfChild(targets[index+1]):body.getChildCount();for(int k=0;k<body.getChildCount();k++){View child=body.getChildAt(k);child.setVisibility(k>=start&&k<end&&(child!=undo||undo.getTag()!=null)?View.VISIBLE:View.GONE);}menu.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);sc.setVisibility(View.VISIBLE);sc.post(()->sc.scrollTo(0,0));});}}
+        root.addView(menu,new LinearLayout.LayoutParams(-1,0,1));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+        home.setOnClickListener(v->{sc.setVisibility(View.GONE);home.setVisibility(View.GONE);menu.setVisibility(View.VISIBLE);});
+        sc.setVisibility(View.GONE);home.setVisibility(View.GONE);setContentView(root);
         jobListener=(prefs,key)->{
             if("status".equals(key)||"render_percent".equals(key)||"render_eta_ms".equals(key)||"render_stage".equals(key)||"render_active".equals(key))
                 main.post(this::refreshRenderProgress);
@@ -643,6 +643,16 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==BATCH_PICKER){
+            if(resultCode!=RESULT_OK||data==null)return;
+            ArrayList<Uri> selected=new ArrayList<>();
+            android.content.ClipData clip=data.getClipData();
+            if(clip!=null)for(int i=0;i<clip.getItemCount();i++)selected.add(clip.getItemAt(i).getUri());else if(data.getData()!=null)selected.add(data.getData());
+            if(selected.size()!=8||new java.util.HashSet<>(selected).size()!=8){updateStatus("서로 다른 사진 8장을 선택해주세요.");Toast.makeText(this,"사진 8장을 선택해주세요.",Toast.LENGTH_LONG).show();return;}
+            StringBuilder order=new StringBuilder();
+            for(int i=0;i<8;i++){Uri uri=selected.get(i);String name=uri.getLastPathSegment();try(android.database.Cursor cursor=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){if(cursor!=null&&cursor.moveToFirst())name=cursor.getString(0);}catch(Exception ignored){}order.append(i+1).append("번: ").append(name).append('\n');}
+            new android.app.AlertDialog.Builder(this).setTitle("등록 순서 확인 · 기존 기사 사진 교체").setMessage(order.toString()).setNegativeButton("취소",null).setPositiveButton("8장 등록",(d,w)->{String script=editor.getText().toString();packTasks.execute(()->{try{NewsImagePack.replaceEight(this,selected,script);runOnUiThread(()->{schedulePhotos();updateStatus("뉴스 사진 8장 등록 완료");Toast.makeText(this,"8장 등록 완료",Toast.LENGTH_SHORT).show();});}catch(Exception e){runOnUiThread(()->{updateStatus("일괄 등록 실패: "+e.getMessage());Toast.makeText(this,"일괄 등록 실패 · 기존 사진 유지",Toast.LENGTH_LONG).show();});}});}).show();return;
+        }
         if(requestCode>=PHOTO_PICKER&&requestCode<PHOTO_PICKER+thumbnails.length){
             if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
             Uri uri=data.getData();
@@ -746,59 +756,6 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
             AppPrefs.status(this,"영상 제작 시작 실패: "+e.getClass().getSimpleName()+" - "+e.getMessage());
             updateStatus("영상 제작 시작 실패: "+e.getMessage());
         }
-    }
-    private void buildAutomationControls(LinearLayout body){
-        body.addView(text("04  자동 뉴스 수신 · WAV 변환",17,true),lp(-1,-2,28));
-        TextView note=text("서버 연결 전에는 직접 대본을 입력해 WAV + MP4를 제작하세요. 자동 뉴스 수신에는 별도의 HTTPS 대본 서버와 인증키가 필요합니다. 15분 단위 확인은 정각을 보장하지 않습니다.",13,false);
-        note.setTextColor(0xff61778e);body.addView(note,lp(-1,-2,7));
-        android.content.SharedPreferences p=AppPrefs.get(this);
-        serverEdit=new EditText(this);serverEdit.setSingleLine(true);serverEdit.setTextSize(14);
-        serverEdit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        serverEdit.setHint("https://서버주소.example");serverEdit.setText(p.getString("server",""));
-        body.addView(serverEdit,lp(-1,52,11));
-        tokenEdit=new EditText(this);tokenEdit.setSingleLine(true);tokenEdit.setTextSize(14);
-        tokenEdit.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        tokenEdit.setHint("접근 인증키 (12자 이상)");tokenEdit.setText(p.getString("token",""));
-        body.addView(tokenEdit,lp(-1,52,9));
-        automaticCheck=new CheckBox(this);automaticCheck.setText("자동 뉴스 수신 사용 (약 15분 간격)");automaticCheck.setTextColor(DARK);
-        automaticCheck.setChecked(p.getBoolean("auto",false));body.addView(automaticCheck,lp(-1,-2,6));
-        Button settings=btn("자동 수신 설정 저장",MINT,Color.WHITE);body.addView(settings,lp(-1,50,10));
-        settings.setOnClickListener(v->saveAutoSettings());
-        Button sync=btn("뉴스 원고 지금 확인",0xffe7f2f3,MINT);body.addView(sync,lp(-1,50,8));
-        sync.setOnClickListener(v->{
-            if(!saveAutoSettings())return;
-            if(!AppPrefs.get(this).getBoolean("auto",false)){updateStatus("자동 수신이 꺼져 있습니다. 활성화 후 재시도하세요.");return;}
-            WorkManager.getInstance(this).enqueueUniqueWork("newsvoice_now",ExistingWorkPolicy.KEEP,
-                new OneTimeWorkRequest.Builder(NewsVoiceWorker.class).build());
-            updateStatus("서버 새 원고 확인 작업을 요청했습니다.");
-        });
-        Button refresh=btn("자동 작업 상태 새로고침",0xffe7f2f3,DARK);body.addView(refresh,lp(-1,48,8));
-        refresh.setOnClickListener(v->updateStatus(AppPrefs.get(this).getString("status","아직 처리 내역 없음")));
-        TextView caution=text("자동 모드는 검증된 원고를 받아 WAV와 MP4를 다운로드/NewsVoice v7.0/날짜별 폴더에 저장합니다. MP4에는 등록된 A 타입 오프닝이 자동 적용됩니다. WAV만 설정한 서버로 전송합니다.",12,false);
-        caution.setTextColor(0xff61778e);body.addView(caution,lp(-1,-2,12));
-    }
-    private boolean saveAutoSettings(){
-        String base=serverEdit.getText().toString().trim().replaceAll("/+$","");
-        String token=tokenEdit.getText().toString().trim();
-        boolean enabled=automaticCheck.isChecked();
-        if(enabled && (!base.startsWith("https://") || base.contains("?") || base.contains("#") || token.length()<12)){
-            updateStatus("자동 수신은 HTTPS 주소와 12자 이상의 인증키가 필요합니다.");
-            return false;
-        }
-        persistVoiceSettings();
-        AppPrefs.get(this).edit().putString("server",base).putString("token",token).putBoolean("auto",enabled).apply();
-        WorkManager wm=WorkManager.getInstance(this);
-        if(enabled){
-            Constraints c=new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
-            PeriodicWorkRequest job=new PeriodicWorkRequest.Builder(NewsVoiceWorker.class,15,TimeUnit.MINUTES)
-                    .setConstraints(c).build();
-            wm.enqueueUniquePeriodicWork(NewsVoiceWorker.UNIQUE_SYNC,ExistingPeriodicWorkPolicy.UPDATE,job);
-            updateStatus("자동 수신 저장됨 · 약 15분 단위 확인");
-        }else{
-            wm.cancelUniqueWork(NewsVoiceWorker.UNIQUE_SYNC);
-            updateStatus("자동 수신 꺼짐 · 수동 WAV 생성은 계속 이용 가능");
-        }
-        return true;
     }
     @Override public void onDestroy(){
         taskToken++;

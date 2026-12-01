@@ -148,7 +148,7 @@ public final class ManualRenderService extends Service {
                 }else if(step.contains("AAC"))progress(step,54);
                 else if(step.contains("결합"))progress(step,93);
                 else progress(step,Math.max(52,percent));
-            },NewsVideoComposer.Quality.KAKAO);
+            },AppPrefs.videoQuality(context));
             progress("카카오톡용 저장 중",95);
             Uri saved=DownloadsPublisher.publish(context,mp4,names.base+"_kakao.mp4");
             AppPrefs.get(context).edit().putString("last_mp4_uri",saved.toString())
