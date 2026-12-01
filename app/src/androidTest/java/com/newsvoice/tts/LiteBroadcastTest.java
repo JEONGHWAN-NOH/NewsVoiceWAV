@@ -25,10 +25,16 @@ public class LiteBroadcastTest extends Instrumentation {
                 check(hasText(root,"기본 표지로 복원"),"Cover reset button");
                 check(hasText(root,"HD 영상 Google Drive에 저장"),"Drive save retained");
                 check(hasText(root,"카카오톡에 경량 MP4 공유"),"MP4 sharing retained");
+                check(hasText(root,"뉴스 사진 8장 일괄 등록"),"Batch picker");
+                check(hasText(root,"영상 품질 · 고급 설정"),"Quality selection");
+                check(!hasText(root,"자동 뉴스 수신 사용 (약 15분 간격)"),"No automatic reception");
                 for(String removed:new String[]{"Google Drive 영상 주소 등록","등록 Google Drive 영상 열기","방송 표지 이미지 공유","카카오톡에 시청 링크 공유"})
                     check(!hasText(root,removed),"Removed distribution control: "+removed);
             });
             check(AppPrefs.pageMode(c)&&!AppPrefs.keepWav(c),"Lightweight defaults");
+            check(AppPrefs.videoQuality(c)==NewsVideoComposer.Quality.ULTRA,"Kakao lightweight default");
+            for(NewsVideoComposer.Quality q:new NewsVideoComposer.Quality[]{NewsVideoComposer.Quality.ULTRA,NewsVideoComposer.Quality.KAKAO,NewsVideoComposer.Quality.FULL}){AppPrefs.setVideoQuality(c,q);check(AppPrefs.videoQuality(c)==q,"Quality persists");}
+            AppPrefs.setVideoQuality(c,NewsVideoComposer.Quality.ULTRA);
             check(NewsVideoComposer.Quality.KAKAO.width==720 && NewsVideoComposer.Quality.KAKAO.height==1280 && NewsVideoComposer.Quality.KAKAO.fps==24 && NewsVideoComposer.Quality.KAKAO.videoBitrate>=800000,"Production HD quality");
             String script="경제 소식\n필리핀의 경제 소식을 전해드립니다.\n===\n사회 소식\n오늘의 사회 소식을 전해드립니다.";
             List<NewsStory> stories=NewsBroadcastSegments.build(script,"",true);
@@ -150,11 +156,14 @@ public class LiteBroadcastTest extends Instrumentation {
             for(int i=2;i<=8;i++)mixed+=(i%2==0?"다음 뉴스입니다.":i+"번 뉴스입니다.")+" 기사입니다.\n";
             List<NewsStory> eightStories=NewsBroadcastSegments.build(mixed,"",true);
             check(NewsBroadcastSegments.newsCount(eightStories)==8,"Eight articles parsed");
-            for(int i=1;i<=8;i++)NewsImagePack.replace(c,i,fixturePhoto(c,"slot"+i,eightColors[i-1],360,480),mixed);
+            List<android.net.Uri> batch=new ArrayList<>();for(int i=1;i<=8;i++)batch.add(fixturePhoto(c,"slot"+i,eightColors[i-1],360,480));
+            NewsImagePack.replaceEight(c,batch,mixed);check(NewsImagePack.count(c)==8,"Eight batch photos");
+            try{NewsImagePack.replaceEight(c,batch.subList(0,7),mixed);throw new AssertionError("Incomplete batch accepted");}catch(IOException expected){}
+            check(NewsImagePack.count(c)==8,"Failed batch preserves photos");
             List<File> eightWaves=new ArrayList<>();List<List<Long>> eightCues=new ArrayList<>();
             for(NewsStory story:eightStories){eightWaves.add(voice);int n=NewsSentenceTimeline.split(story.audioText()).size();List<Long> lengths=new ArrayList<>();for(int i=0;i<n;i++)lengths.add(frames/n+(i==n-1?frames%n:0));eightCues.add(lengths);}
             AppPrefs.get(c).edit().putBoolean("page_mode",true).commit();
-            for(NewsVideoComposer.Quality q:new NewsVideoComposer.Quality[]{NewsVideoComposer.Quality.KAKAO}){
+            for(NewsVideoComposer.Quality q:new NewsVideoComposer.Quality[]{NewsVideoComposer.Quality.ULTRA,NewsVideoComposer.Quality.KAKAO}){
                 File video=new File(c.getCacheDir(),"eight-"+q.name()+".mp4");
                 NewsVideoComposer.create(c,eightStories,eightWaves,eightCues,video,message->{},q);
                 MediaMetadataRetriever r=new MediaMetadataRetriever();try{
