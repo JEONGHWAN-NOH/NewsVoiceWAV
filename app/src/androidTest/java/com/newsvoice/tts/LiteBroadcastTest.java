@@ -21,6 +21,13 @@ public class LiteBroadcastTest extends Instrumentation {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
             runOnMainSync(()->{
                 android.view.View root=activity.getWindow().getDecorView();
+                clickContaining(root,"01  음성 설정");
+                check(hasText(root,"저장하고 다음: 대본 등록 →"),"Voice next step");
+                clickContaining(root,"저장하고 다음: 대본 등록");
+                check(hasText(root,"저장하고 다음: 사진 등록 →"),"Script next step");
+                clickContaining(root,"← 이전");
+                check(hasText(root,"저장하고 다음: 대본 등록 →"),"Previous step");
+                clickContaining(root,"NewsVoice v7.4  ·  메인");
                 check(hasText(root,"기본 표지 변경 · 갤러리"),"Cover change button");
                 check(hasText(root,"기본 표지로 복원"),"Cover reset button");
                 check(hasText(root,"HD 영상 Google Drive에 저장"),"Drive save retained");
@@ -184,6 +191,12 @@ public class LiteBroadcastTest extends Instrumentation {
             result.putString("lite_tests","passed");finish(-1,result);
         }catch(Throwable e){result.putString("error",android.util.Log.getStackTraceString(e));finish(0,result);}
     }
+    private static android.view.View findVisible(android.view.View view,String value){
+        if(view.isShown()&&view instanceof android.widget.Button&&((android.widget.Button)view).getText().toString().contains(value))return view;
+        if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int i=0;i<group.getChildCount();i++){android.view.View match=findVisible(group.getChildAt(i),value);if(match!=null)return match;}}
+        return null;
+    }
+    private static void clickContaining(android.view.View root,String value){android.view.View view=findVisible(root,value);check(view!=null,"Visible button: "+value);view.performClick();}
     private static boolean hasText(android.view.View view,String text){
         if(view instanceof android.widget.TextView&&text.contentEquals(((android.widget.TextView)view).getText()))return true;
         if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int i=0;i<group.getChildCount();i++)if(hasText(group.getChildAt(i),text))return true;}

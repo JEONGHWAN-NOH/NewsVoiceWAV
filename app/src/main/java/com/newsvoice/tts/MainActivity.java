@@ -50,6 +50,7 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
 
 
     private TextView openingAStatus;
+    private android.media.MediaPlayer openingPreview;
     private static final int MINT = 0xff157e71;
     private TextToSpeech tts;
     private boolean ready = false;
@@ -297,7 +298,12 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         batch.setOnClickListener(v->{Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*");pick.addCategory(Intent.CATEGORY_OPENABLE);pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);startActivityForResult(pick,BATCH_PICKER);});
         body.addView(text("8개 사진은 대본과 독립적으로 등록됩니다. 대본 수정 후에도 삭제되지 않습니다. 제작 전에 뉴스 수와 등록 사진을 확인하세요.",13,false),lp(-1,-2,5));
         for(int i=1;i<=8;i++)addPhotoSlot(body,i,i+"번 뉴스");
-        if(savedInstanceState!=null)editor.setText(savedInstanceState.getString("workingScript",""));
+        editor.setText(savedInstanceState!=null?savedInstanceState.getString("workingScript",""):AppPrefs.get(this).getString("working_script",""));
+        editor.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){}
+            public void afterTextChanged(android.text.Editable s){AppPrefs.get(MainActivity.this).edit().putString("working_script",s.toString()).apply();}
+        });
         schedulePhotos();
         TextView note=text("A안: 아나운서 대본만 붙여 넣으면 '첫 번째 뉴스입니다.' 같은 순서를 분석해 뉴스별로 자동 분리합니다. 기존 '제목 + 본문 + ===' 형식도 유지됩니다. 기사별 이미지와 큰 본문이 음성에 맞춰 전환됩니다. 기사 제목 글자는 표시하지 않습니다.",12,false);
         note.setTextColor(0xff61778e);body.addView(note,lp(-1,-2,9));
@@ -330,6 +336,8 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(pick,OPENING_PICKER);
         });
+        Button listenOpening=btn("오프닝 음악 미리 듣기",0xffe3eff2,DARK);body.addView(listenOpening,lp(-1,52,8));
+        listenOpening.setOnClickListener(v->{try{if(openingPreview!=null)openingPreview.release();openingPreview=new android.media.MediaPlayer();openingPreview.setDataSource(OpeningMusicA.ensureInstalled(this).getAbsolutePath());openingPreview.prepare();openingPreview.start();}catch(Exception ex){updateStatus("음악 재생 실패: "+ex.getMessage());}});
         TextView productionHeader=text("방송 영상 제작",20,true);body.addView(productionHeader,lp(-1,-2,25));
         coverPreview=new ImageView(this);coverPreview.setContentDescription("MP4 표지 미리보기");coverPreview.setAdjustViewBounds(true);coverPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);body.addView(coverPreview,lp(-1,240,8));
         Button changeCover=btn("기본 표지 변경 · 갤러리",0xffe3eff2,DARK);body.addView(changeCover,lp(-1,48,5));changeCover.setOnClickListener(v->pickPhoto(NewsImagePack.COVER_SLOT));
@@ -391,17 +399,50 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
         play.setOnClickListener(v->speakNow(NewsBroadcastSegments.playback(editor.getText().toString()),false));
         stop.setOnClickListener(v->{taskToken++;playbackSegments.clear();playbackIndex=-1;playbackToken=-1;if(tts!=null)tts.stop();updateStatus("낭독 정지됨");});
         save.setOnClickListener(v->queueManualSave());
+        // Keep the existing controls and listeners; present them in six sequential steps.
+        for(View item:new View[]{note,reviewButton,reviewHint,sample}){body.removeView(item);body.addView(item,body.indexOfChild(photoHeader));}
+        Button voicePreview=btn("음성 미리 듣기",0xffe3eff2,DARK);
+        body.addView(voicePreview,body.indexOfChild(scriptHeader),lp(-1,52,10));
+        voicePreview.setOnClickListener(v->speakNow("안녕하십니까. 오늘의 종합뉴스를 전해드립니다.",true));
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        Button home=btn("‹ 메인 메뉴",DARK,Color.WHITE);root.addView(home,lp(-1,46,0));
-        LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(this,16),dp(this,16),dp(this,16),dp(this,16));
-        menu.addView(text("NewsVoice v7.3 Manual Lite",22,true));
+        Button home=btn("NewsVoice v7.4  ·  메인",DARK,Color.WHITE);root.addView(home,lp(-1,48,0));
+        TextView stepTitle=text("",22,true);root.addView(stepTitle,lp(-1,-2,8));
+        android.widget.ProgressBar stepProgress=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);stepProgress.setMax(6);root.addView(stepProgress,lp(-1,12,4));
+        ScrollView menuScroll=new ScrollView(this);LinearLayout menu=new LinearLayout(this);menu.setOrientation(LinearLayout.VERTICAL);menu.setPadding(dp(this,16),dp(this,12),dp(this,16),dp(this,16));menuScroll.addView(menu);
+        menu.addView(text("NewsVoice v7.4 Manual Lite",22,true));
+        menu.addView(text("뉴스 제작 순서",18,true),lp(-1,-2,6));
         homeStatus=text("대본과 사진을 직접 등록하세요.",14,false);root.addView(homeStatus,lp(-1,-2,8));
         String[] labels={"음성 설정","대본 등록","사진 등록","오프닝 음악","영상 제작","방송 배포"};
+        String[] descriptions={"아나운서 음성·속도","TXT 파일 선택·수정","표지 및 뉴스 사진 8장","음악 선택·교체","영상 품질 선택·제작","카카오톡·공유"};
         View[] targets={voiceHeader,scriptHeader,photoHeader,musicHeader,productionHeader,distributionHeader};
-        for(int i=0;i<labels.length;i+=2){LinearLayout row=new LinearLayout(this);menu.addView(row,lp(-1,82,10));for(int j=i;j<i+2;j++){final int index=j;Button tile=btn(labels[j],DARK,Color.WHITE);LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-1,1);cell.setMargins(dp(this,4),0,dp(this,4),0);row.addView(tile,cell);tile.setOnClickListener(v->{int start=body.indexOfChild(targets[index]),end=index+1<targets.length?body.indexOfChild(targets[index+1]):body.getChildCount();for(int k=0;k<body.getChildCount();k++){View child=body.getChildAt(k);child.setVisibility(k>=start&&k<end&&(child!=undo||undo.getTag()!=null)?View.VISIBLE:View.GONE);}menu.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);sc.setVisibility(View.VISIBLE);sc.post(()->sc.scrollTo(0,0));});}}
-        root.addView(menu,new LinearLayout.LayoutParams(-1,0,1));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
-        home.setOnClickListener(v->{sc.setVisibility(View.GONE);home.setVisibility(View.GONE);menu.setVisibility(View.VISIBLE);});
-        sc.setVisibility(View.GONE);home.setVisibility(View.GONE);setContentView(root);
+        LinearLayout nav=new LinearLayout(this);nav.setPadding(dp(this,8),dp(this,6),dp(this,8),dp(this,8));
+        Button previous=btn("← 이전",0xffe3eff2,DARK);nav.addView(previous,new LinearLayout.LayoutParams(0,dp(this,60),1));
+        Button next=btn("",DARK,Color.WHITE);next.setTextSize(16);nav.addView(next,new LinearLayout.LayoutParams(0,dp(this,60),3));
+        int[] current={-1};
+        java.util.function.IntConsumer showStep=index->{
+            current[0]=index;AppPrefs.get(this).edit().putInt("wizard_step",index).apply();
+            int start=body.indexOfChild(targets[index]),end=index+1<targets.length?body.indexOfChild(targets[index+1]):body.getChildCount();
+            for(int k=0;k<body.getChildCount();k++){View child=body.getChildAt(k);child.setVisibility(k>=start&&k<end&&(child!=undo||undo.getTag()!=null)?View.VISIBLE:View.GONE);}
+            menuScroll.setVisibility(View.GONE);home.setVisibility(View.VISIBLE);sc.setVisibility(View.VISIBLE);nav.setVisibility(View.VISIBLE);stepTitle.setVisibility(View.VISIBLE);stepProgress.setVisibility(View.VISIBLE);
+            stepTitle.setText(String.format(Locale.KOREA,"%02d  %s  ·  %d / 6",index+1,labels[index],index+1));stepProgress.setProgress(index+1);
+            previous.setVisibility(index==0?View.GONE:View.VISIBLE);
+            next.setText(index==5?"완료 · 메인":index==4?"제작 완료 후 방송 배포 →":"저장하고 다음: "+labels[index+1]+" →");
+            sc.post(()->sc.scrollTo(0,0));
+        };
+        Button[] rows=new Button[6];
+        for(int i=0;i<labels.length;i++){final int index=i;Button row=btn("",0xffe7f1f6,DARK);row.setTextSize(18);row.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);row.setPadding(dp(this,18),0,dp(this,12),0);rows[i]=row;menu.addView(row,lp(-1,72,8));row.setOnClickListener(v->showStep.accept(index));}
+        Button resume=btn("이어서 작업하기",DARK,Color.WHITE);menu.addView(resume,lp(-1,55,12));resume.setOnClickListener(v->showStep.accept(Math.max(0,Math.min(5,AppPrefs.get(this).getInt("wizard_step",0)))));
+        Runnable showHome=()->{current[0]=-1;sc.setVisibility(View.GONE);home.setVisibility(View.GONE);nav.setVisibility(View.GONE);stepTitle.setVisibility(View.GONE);stepProgress.setVisibility(View.GONE);menuScroll.setVisibility(View.VISIBLE);int done=AppPrefs.get(this).getInt("wizard_done",0);for(int i=0;i<6;i++){boolean complete=(done&(1<<i))!=0;if(i==1)complete=!editor.getText().toString().trim().isEmpty();if(i==2)complete=NewsImagePack.count(this)==8;rows[i].setText(String.format(Locale.KOREA,"%02d  %s  %s\n%s",i+1,labels[i],complete?"✓":"›",descriptions[i]));}};
+        home.setOnClickListener(v->showHome.run());previous.setOnClickListener(v->showStep.accept(current[0]-1));
+        next.setOnClickListener(v->{int index=current[0];if(index<0)return;
+            if(index==0&&ready)persistVoiceSettings();
+            if(index==1&&editor.getText().toString().trim().isEmpty()){updateStatus("대본을 등록하세요.");return;}
+            if(index==4){SharedPreferences p=AppPrefs.get(this);if(p.getBoolean("render_active",false)||p.getInt("render_percent",0)!=100||p.getString("last_mp4_uri","").isEmpty()){updateStatus("MP4 영상 제작을 완료한 뒤 이동하세요.");return;}}
+            AppPrefs.get(this).edit().putInt("wizard_done",AppPrefs.get(this).getInt("wizard_done",0)|(1<<index)).apply();
+            if(index==5)showHome.run();else showStep.accept(index+1);
+        });
+        root.addView(menuScroll,new LinearLayout.LayoutParams(-1,0,1));root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));root.addView(nav,lp(-1,-2,0));
+        setContentView(root);showHome.run();
         jobListener=(prefs,key)->{
             if("status".equals(key)||"render_percent".equals(key)||"render_eta_ms".equals(key)||"render_stage".equals(key)||"render_active".equals(key))
                 main.post(this::refreshRenderProgress);
@@ -759,6 +800,7 @@ public final class MainActivity extends Activity implements TextToSpeech.OnInitL
     }
     @Override public void onDestroy(){
         taskToken++;
+        if(openingPreview!=null){openingPreview.release();openingPreview=null;}
         if(jobListener!=null)AppPrefs.get(this).unregisterOnSharedPreferenceChangeListener(jobListener);
         if(tts!=null){
             try { tts.stop(); tts.shutdown(); } catch(RuntimeException ignored) {}
